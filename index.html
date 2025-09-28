@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neo Chess 2D - AI & Hotseat</title>
+    <!-- Load Tailwind CSS for utility styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Chess.js for game logic -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+    <!-- Load Tone.js for sound generation (Required for sound effects without external URLs) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <style>
+        /* Custom styles for the 2D chess board and theme */
+        /* Updated color palette for a Light Blue / Dark Blue theme */
+        :root {
+            --bg-dark: #202c33; /* Deep Dark Background */
+            --wood-dark: #2C3E50; /* Frame: Dark Navy */
+            --wood-light: #52667b; /* Frame Accent */
+            --tile-dark: #34598A; /* Dark Tile: Royal Blue */
+            --tile-light: #DDEEFF; /* Light Tile: Pale Blue/White */
+            --gold-piece: #FFFFFF; /* White Pieces: White */
+            --silver-piece: #000000; /* Black Pieces: Black */
+            --highlight-move: rgba(102, 187, 106, 0.7); /* Soft Green for legal move */
+            --highlight-selected: #52667b; /* Dark Frame Accent for selected tile */
+            --highlight-check: #D32F2F; /* Red for check */
+            --highlight-ai: #FFC107; /* Amber for AI move highlight */
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-dark);
+            color: white;
+            transition: background-color 0.3s;
+        }
+
+        /* Styling the board with a strong frame */
+        #board-container {
+            border: 15px solid var(--wood-dark);
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+        }
+
+        /* Chessboard using CSS Grid */
+        #chessboard {
+            width: 100%;
+            height: 100%;
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            grid-template-rows: repeat(8, 1fr);
+            aspect-ratio: 1 / 1;
+        }
+
+        .tile {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 3rem;
+            cursor: pointer;
+            user-select: none;
+            transition: background-color 0.2s;
+            position: relative;
+        }
+
+        /* Color alternating tiles */
+        .tile:nth-child(odd) { background-color: var(--tile-light); }
+        .tile:nth-child(even) { background-color: var(--tile-dark); }
+        .tile:nth-child(16n + 9),
+        .tile:nth-child(16n + 11),
+        .tile:nth-child(16n + 13),
+        .tile:nth-child(16n + 15) {
+            background-color: var(--tile-dark);
+        }
+        .tile:nth-child(16n + 10),
+        .tile:nth-child(16n + 12),
+        .tile:nth-child(16n + 14),
+        .tile:nth-child(16n + 16) {
+            background-color: var(--tile-light);
+        }
+        
+        /* Piece SVG styling */
+        .piece-svg {
+            height: 80%;
+            width: 80%;
+            transition: transform 0.1s;
+        }
+
+        /* Piece hover/click effects */
+        .piece {
+            transition: transform 0.1s, box-shadow 0.1s;
+            transform: scale(1);
+        }
+        .piece:hover {
+            transform: scale(1.05);
+            filter: drop-shadow(0 0 5px rgba(255, 255, 255, 0.7));
+        }
+
+        .selected {
+            background-color: var(--highlight-selected) !important;
+            box-shadow: inset 0 0 15px rgba(255, 255, 255, 0.8);
+        }
+        
+        .highlight-move {
+            background-color: var(--highlight-move) !important; /* Semi-transparent green */
+        }
+
+        /* Dot indicator for legal move/capture */
+        .highlight-move::after {
+            content: '';
+            position: absolute;
+            width: 25%;
+            height: 25%;
+            background-color: rgba(255, 255, 255, 0.5); /* Semi-transparent white dot */
+            border-radius: 50%;
+        }
+        
+        /* AI Move Highlight */
+        .highlight-ai-move {
+            background-color: var(--highlight-ai) !important;
+            animation: pulse-ai 1.5s ease-in-out infinite alternate;
+        }
+
+        @keyframes pulse-ai {
+            from { box-shadow: 0 0 10px 5px rgba(255, 193, 7, 0.5); }
+            to { box-shadow: 0 0 15px 8px rgba(255, 193, 7, 0.8); }
+        }
+
+        /* Style for the captured pieces area */
+        .captured-area {
+            min-height: 100px;
+            padding: 5px;
+            background-color: var(--wood-dark);
+            border-radius: 8px;
+            box-shadow: inset 0 0 5px rgba(0, 0, 0, 0.5);
+        }
+        .captured-piece-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 2px;
+        }
+        .captured-piece {
+            width: 30px;
+            height: 30px;
+        }
+        .captured-piece-svg {
+            height: 100%;
+            width: 100%;
+            opacity: 0.8;
+        }
+
+        /* Responsive board size */
+        @media (min-width: 640px) {
+            #game-content {
+                max-width: 900px;
+            }
+            #board-container {
+                max-width: 600px; /* Limit board size on large screens */
+                width: 60vh; /* Use viewport height for better scaling */
+            }
+        }
+    </style>
+</head>
+<body class="p-4 flex flex-col items-center">
+
+    <!-- Mode Selection Screen (Page 1) -->
+    <div id="mode-selection" class="flex flex-col items-center justify-center min-h-screen w-full">
+        <div class="bg-gray-800 p-8 rounded-xl shadow-2xl border-2 border-amber-500 max-w-lg w-full text-center">
+            <h1 class="text-4xl font-bold text-amber-400 mb-6">Neo Chess Game</h1>
+            <p class="text-lg mb-8 text-gray-300">Choose your game mode to start playing.</p>
+            
+            <button id="select-2player" class="w-full bg-amber-500 text-gray-900 font-bold py-3 px-4 rounded-lg shadow-lg hover:bg-amber-400 transform hover:scale-105 transition duration-200 mb-4">
+                <span class="text-xl">👥 2 Player (Hotseat)</span>
+            </button>
+            
+            <button id="select-computer" class="w-full bg-gray-600 text-white font-bold py-3 px-4 rounded-lg shadow-lg hover:bg-gray-500 transform hover:scale-105 transition duration-200">
+                <span class="text-xl">💻 Play vs Computer (AI)</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Game Screen (Page 2) -->
+    <div id="game-page" class="hidden w-full max-w-5xl flex flex-col items-center">
+        
+        <h1 class="text-3xl font-bold text-amber-400 my-4">The Neo Chess Board</h1>
+        <p id="status-message" class="text-xl mb-4 text-white font-medium min-h-[30px]"></p>
+
+        <div id="game-content" class="flex w-full justify-center gap-4">
+            
+            <!-- Captured Pieces for Black/Computer (Left Side) -->
+            <div id="captured-black" class="captured-area w-1/6 hidden md:block">
+                <h2 class="text-center text-sm font-semibold mb-2 text-silver-300">Silver Captures</h2>
+                <div class="captured-piece-list" id="captured-pieces-black"></div>
+            </div>
+
+            <!-- Chess Board -->
+            <div id="board-container" class="w-full max-w-xl">
+                <div id="chessboard">
+                    <!-- Tiles will be dynamically generated here -->
+                </div>
+            </div>
+
+            <!-- Captured Pieces for White/Player 1 (Right Side) -->
+            <div id="captured-white" class="captured-area w-1/6 hidden md:block">
+                <h2 class="text-center text-sm font-semibold mb-2 text-amber-300">Gold Captures</h2>
+                <div class="captured-piece-list" id="captured-pieces-white"></div>
+            </div>
+
+        </div>
+
+        <button id="new-game-btn" class="mt-8 bg-red-700 text-white font-bold py-3 px-8 rounded-lg shadow-lg hover:bg-red-600 transition duration-200 transform hover:scale-105">
+            Start New Game
+        </button>
+    </div>
+
+    <!-- Custom Simple Message Modal -->
+    <div id="simple-message-modal" class="fixed top-0 left-0 w-full h-full bg-black bg-opacity-80 flex justify-center items-center z-50 hidden">
+        <div class="bg-gray-800 p-8 rounded-xl shadow-2xl border-2 border-amber-500 max-w-xs text-center">
+            <p id="simple-modal-text" class="text-white text-xl mb-4"></p>
+            <button class="bg-amber-500 text-gray-900 font-bold py-2 px-6 rounded-lg hover:bg-amber-400 transition" onclick="document.getElementById('simple-message-modal').classList.add('hidden');">
+                OK
+            </button>
+        </div>
+    </div>
+
+    <!-- Custom Confirmation Modal (for New Game) -->
+    <div id="confirmation-modal" class="fixed top-0 left-0 w-full h-full bg-black bg-opacity-80 flex justify-center items-center z-50 hidden">
+        <div class="bg-gray-800 p-8 rounded-xl shadow-2xl border-2 border-amber-500 max-w-xs text-center">
+            <p id="modal-text-confirm" class="text-white text-xl mb-6"></p>
+            <div class="flex justify-center gap-4">
+                <button id="modal-confirm-btn" class="bg-red-700 text-white font-bold py-2 px-6 rounded-lg hover:bg-red-600 transition transform hover:scale-105">
+                    Confirm
+                </button>
+                <button id="modal-cancel-btn" class="bg-gray-600 text-white font-bold py-2 px-6 rounded-lg hover:bg-gray-500 transition transform hover:scale-105">
+                    Cancel
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- GLOBAL GAME STATE AND CONFIG ---
+        let game = null;
+        let mode = null; // '2player' or 'computer'
+        let selectedSquare = null; // FEN square of the currently selected piece (e.g., 'e2')
+        let validTargetSquares = []; // List of legal 'to' squares for the selected piece
+        let isMoving = false; // Flag to prevent rapid clicks during AI turn
+        
+        // Piece values for Minimax evaluation (standard chess values)
+        const PIECE_VALUES = {
+            'p': 10, 'n': 30, 'b': 30, 'r': 50, 'q': 90, 'k': 900
+        };
+        
+        // --- IMPORTANT: AI DELAY CONFIG ---
+        const MIN_AI_DELAY_MS = 5000; 
+        const MAX_AI_DELAY_MS = 5000; 
+
+        // SVG data for chess pieces. White pieces (capitals) now have a black stroke.
+        const PIECE_SVG = {
+            // White pieces (Gold/White with Black Border)
+            'K': `<svg class="piece-svg" fill="var(--gold-piece)" stroke="var(--silver-piece)" stroke-width="2" viewBox="0 0 45 45"><path d="M22.5 11.63c-1.31 0-2.34 1.12-2.34 2.5s1.03 2.5 2.34 2.5 2.34-1.12 2.34-2.5-1.03-2.5-2.34-2.5zm-5 18.75h10v2.5h-10v-2.5z"/><path d="M22.5 2C13.5 2 6 9.5 6 18.5c0 5.48 3.1 10.32 7.6 12.63l-1.3 6.37h15.4l-1.3-6.37c4.5-2.31 7.6-7.15 7.6-12.63C39 9.5 31.5 2 22.5 2zM15 35.13l-1.3-6.37c-3.7-2.1-6.2-5.9-6.2-10.26 0-7.73 6.3-14 14-14s14 6.27 14 14c0 4.36-2.5 8.16-6.2 10.26l-1.3 6.37H15zM22.5 16.63c-3.1 0-5.63 2.53-5.63 5.63s2.53 5.63 5.63 5.63 5.63-2.53 5.63-5.63-2.53-5.63-5.63-5.63z"/></svg>`, // King
+            'Q': `<svg class="piece-svg" fill="var(--gold-piece)" stroke="var(--silver-piece)" stroke-width="2" viewBox="0 0 45 45"><path d="M22.5 11.63a5.63 5.63 0 100 11.26 5.63 5.63 0 000-11.26zm0 13.74c-4.4 0-8 3.6-8 8v4h16v-4c0-4.4-3.6-8-8-8z"/><path d="M11 15h23V11H11v4zm2 18v-4a8 8 0 1116 0v4H13z"/></svg>`, // Queen
+            'R': `<svg class="piece-svg" fill="var(--gold-piece)" stroke="var(--silver-piece)" stroke-width="2" viewBox="0 0 45 45"><path d="M12 11h21v4H12v-4zM11 16h23v2H11v-2zM10 19h25v2H10v-2zM10 22h25v2H10v-2zM10 25h25v2H10v-2zM10 28h25v10H10V28zM12 30h21v6H12v-6z"/></svg>`, // Rook
+            'B': `<svg class="piece-svg" fill="var(--gold-piece)" stroke="var(--silver-piece)" stroke-width="2" viewBox="0 0 45 45"><path d="M22.5 8a5 5 0 100 10 5 5 0 000-10zm0 14c-4.4 0-8 3.6-8 8v4h16v-4c0-4.4-3.6-8-8-8z"/><path d="M14.5 32c0 4.4 3.6 8 8 8s8-3.6 8-8H14.5z"/></svg>`, // Bishop
+            'N': `<svg class="piece-svg" fill="var(--gold-piece)" stroke="var(--silver-piece)" stroke-width="2" viewBox="0 0 45 45"><path d="M22.5 8a5 5 0 100 10 5 5 0 000-10zm0 14c-4.4 0-8 3.6-8 8v4h16v-4c0-4.4-3.6-8-8-8z"/><path d="M14.5 32c0 4.4 3.6 8 8 8s8-3.6 8-8H14.5zM17 26h-3V14h3v12zM28 26h3V14h-3v12z"/></svg>`, // Knight
+            'P': `<svg class="piece-svg" fill="var(--gold-piece)" stroke="var(--silver-piece)" stroke-width="2" viewBox="0 0 45 45"><path d="M22.5 15a4.5 4.5 0 100 9 4.5 4.5 0 000-9zm-5 11h10v14h-10V26zM22.5 28c-2.8 0-5 2.2-5 5s2.2 5 5 5 5-2.2 5-5-2.2-5-5-5z"/></svg>`, // Pawn
+
+            // Black pieces (Silver/Black - no border needed)
+            'k': `<svg class="piece-svg" fill="var(--silver-piece)" viewBox="0 0 45 45"><path d="M22.5 11.63c-1.31 0-2.34 1.12-2.34 2.5s1.03 2.5 2.34 2.5 2.34-1.12 2.34-2.5-1.03-2.5-2.34-2.5zm-5 18.75h10v2.5h-10v-2.5z"/><path d="M22.5 2C13.5 2 6 9.5 6 18.5c0 5.48 3.1 10.32 7.6 12.63l-1.3 6.37h15.4l-1.3-6.37c4.5-2.31 7.6-7.15 7.6-12.63C39 9.5 31.5 2 22.5 2zM15 35.13l-1.3-6.37c-3.7-2.1-6.2-5.9-6.2-10.26 0-7.73 6.3-14 14-14s14 6.27 14 14c0 4.36-2.5 8.16-6.2 10.26l-1.3 6.37H15zM22.5 16.63c-3.1 0-5.63 2.53-5.63 5.63s2.53 5.63 5.63 5.63 5.63-2.53 5.63-5.63-2.53-5.63-5.63-5.63z"/></svg>`, // King
+            'q': `<svg class="piece-svg" fill="var(--silver-piece)" viewBox="0 0 45 45"><path d="M22.5 11.63a5.63 5.63 0 100 11.26 5.63 5.63 0 000-11.26zm0 13.74c-4.4 0-8 3.6-8 8v4h16v-4c0-4.4-3.6-8-8-8z"/><path d="M11 15h23V11H11v4zm2 18v-4a8 8 0 1116 0v4H13z"/></svg>`, // Queen
+            'r': `<svg class="piece-svg" fill="var(--silver-piece)" viewBox="0 0 45 45"><path d="M12 11h21v4H12v-4zM11 16h23v2H11v-2zM10 19h25v2H10v-2zM10 22h25v2H10v-2zM10 25h25v2H10v-2zM10 28h25v10H10V28zM12 30h21v6H12v-6z"/></svg>`, // Rook
+            'b': `<svg class="piece-svg" fill="var(--silver-piece)" viewBox="0 0 45 45"><path d="M22.5 8a5 5 0 100 10 5 5 0 000-10zm0 14c-4.4 0-8 3.6-8 8v4h16v-4c0-4.4-3.6-8-8-8z"/><path d="M14.5 32c0 4.4 3.6 8 8 8s8-3.6 8-8H14.5z"/></svg>`, // Bishop
+            'n': `<svg class="piece-svg" fill="var(--silver-piece)" viewBox="0 0 45 45"><path d="M22.5 8a5 5 0 100 10 5 5 0 000-10zm0 14c-4.4 0-8 3.6-8 8v4h16v-4c0-4.4-3.6-8-8-8z"/><path d="M14.5 32c0 4.4 3.6 8 8 8s8-3.6 8-8H14.5zM17 26h-3V14h3v12zM28 26h3V14h-3v12z"/></svg>`, // Knight
+            'p': `<svg class="piece-svg" fill="var(--silver-piece)" viewBox="0 0 45 45"><path d="M22.5 15a4.5 4.5 0 100 9 4.5 4.5 0 000-9zm-5 11h10v14h-10V26zM22.5 28c-2.8 0-5 2.2-5 5s2.2 5 5 5 5-2.2 5-5-2.2-5-5-5z"/></svg>`, // Pawn
+        };
+
+        // --- CORE INITIALIZATION AND VIEW MANAGEMENT ---
+
+        let moveSynth = null;
+        
+        /** Initializes the Tone.js synth for the move sound. */
+        function initSound() {
+            try {
+                // Tone.start() is required for audio playback in modern browsers
+                if (Tone.context.state !== 'running') {
+                    Tone.start();
+                }
+
+                // Create a simple synth for a subtle 'click' sound
+                moveSynth = new Tone.MembraneSynth({
+                    pitchDecay: 0.05,
+                    octaves: 1,
+                    envelope: {
+                        attack: 0.001,
+                        decay: 0.1,
+                        sustain: 0.01,
+                        release: 0.05,
+                    },
+                }).toDestination();
+            } catch (e) {
+                console.error("Tone.js initialization failed:", e);
+            }
+        }
+
+        /** Triggers the move sound effect. */
+        function playMoveSound() {
+            if (moveSynth) {
+                // Use a short, low-pitch click sound
+                moveSynth.triggerAttackRelease("C4", "16n"); 
+            }
+        }
+
+
+        document.addEventListener('DOMContentLoaded', () => {
+            setupModeSelection();
+            setupNewGameConfirmation();
+            // Initialize sound when the page loads, but it will only play after a user interaction (handled in startGame)
+        });
+
+        function setupModeSelection() {
+            document.getElementById('select-2player').addEventListener('click', () => {
+                startGame('2player');
+            });
+            document.getElementById('select-computer').addEventListener('click', () => {
+                startGame('computer');
+            });
+        }
+
+        function setupNewGameConfirmation() {
+            document.getElementById('modal-cancel-btn').addEventListener('click', () => {
+                document.getElementById('confirmation-modal').classList.add('hidden');
+            });
+
+            document.getElementById('new-game-btn').addEventListener('click', () => {
+                showConfirmation("Are you sure you want to start a new game? All current progress will be lost.", () => {
+                    game.reset();
+                    renderBoard();
+                    clearSelection();
+                    updateStatus();
+                });
+            });
+        }
+
+        function showPage(pageId) {
+            document.getElementById('mode-selection').classList.add('hidden');
+            document.getElementById('game-page').classList.add('hidden');
+            document.getElementById(pageId).classList.remove('hidden');
+        }
+
+        function startGame(newMode) {
+            mode = newMode;
+            game = new Chess();
+            initSound(); // Initialize sound context on first game start
+            renderBoard();
+            updateStatus();
+            showPage('game-page');
+            if (newMode === 'computer') {
+                document.querySelector('#captured-black h2').textContent = 'Silver (Computer) Captures';
+                document.querySelector('#captured-white h2').textContent = 'Gold (Player 1) Captures';
+            } else {
+                document.querySelector('#captured-black h2').textContent = 'Silver (Player 2) Captures';
+                document.querySelector('#captured-white h2').textContent = 'Gold (Player 1) Captures';
+            }
+        }
+
+        // --- MODAL FUNCTIONS (Replacing alert/confirm) ---
+
+        /**
+         * Shows a simple message modal.
+         * @param {string} text The message to display.
+         */
+        function showMessage(text) {
+            const modal = document.getElementById('simple-message-modal');
+            document.getElementById('simple-modal-text').textContent = text;
+            modal.classList.remove('hidden');
+        }
+
+        /**
+         * Shows a confirmation modal and executes a callback on confirm.
+         * @param {string} text The confirmation question.
+         * @param {function} callback The function to execute on confirm.
+         */
+        function showConfirmation(text, callback) {
+            const modal = document.getElementById('confirmation-modal');
+            document.getElementById('modal-text-confirm').textContent = text;
+            let confirmBtn = document.getElementById('modal-confirm-btn');
+
+            // Replace button to remove old event listeners (ensuring only one callback runs)
+            const newConfirmBtn = confirmBtn.cloneNode(true);
+            confirmBtn.parentNode.replaceChild(newConfirmBtn, confirmBtn);
+            confirmBtn = newConfirmBtn;
+
+            confirmBtn.addEventListener('click', () => {
+                modal.classList.add('hidden');
+                if (callback) callback();
+            });
+
+            modal.classList.remove('hidden');
+        }
+
+
+        // --- 2D RENDERING FUNCTIONS ---
+
+        function fenToSquare(rank, file) {
+            return String.fromCharCode('a'.charCodeAt(0) + file) + (8 - rank);
+        }
+
+        function renderBoard() {
+            const boardElement = document.getElementById('chessboard');
+            boardElement.innerHTML = ''; // Clear board
+            
+            const boardState = game.board();
+            let capturedWhite = [];
+            let capturedBlack = [];
+
+            for (let r = 0; r < 8; r++) {
+                for (let f = 0; f < 8; f++) {
+                    const square = fenToSquare(r, f);
+                    const piece = boardState[r][f];
+                    
+                    const tile = document.createElement('div');
+                    tile.className = 'tile';
+                    tile.id = `tile-${square}`;
+                    tile.setAttribute('data-square', square);
+                    
+                    if (piece) {
+                        const svgKey = piece.color === 'w' ? piece.type.toUpperCase() : piece.type;
+                        const svg = PIECE_SVG[svgKey] || '';
+                        tile.innerHTML = `<div class="piece" data-piece="${piece.type}${piece.color}" data-square="${square}">${svg}</div>`;
+                    }
+
+                    tile.addEventListener('click', () => handleTileClick(square));
+                    boardElement.appendChild(tile);
+                }
+            }
+            
+            // Re-apply selection and highlights if a piece is selected
+            if (selectedSquare) {
+                document.getElementById(`tile-${selectedSquare}`)?.classList.add('selected');
+                validTargetSquares.forEach(s => {
+                    document.getElementById(`tile-${s}`)?.classList.add('highlight-move');
+                });
+            }
+
+
+            // Calculate captured pieces (Simplified, doesn't handle promoted pieces perfectly but works for basic capture display)
+            const history = game.history({ verbose: true });
+            for (const move of history) {
+                if (move.captured) {
+                    const pieceType = move.captured;
+                    // Check if it was a capture of a white piece (by black) or a black piece (by white)
+                    if (move.color === 'b') {
+                        capturedWhite.push(pieceType.toUpperCase());
+                    } else {
+                        capturedBlack.push(pieceType);
+                    }
+                }
+            }
+
+            // The arrays now contain pieces captured by the opposing color.
+            renderCapturedPieces(capturedWhite.sort(), 'white'); // Pieces captured by Black
+            renderCapturedPieces(capturedBlack.sort(), 'black'); // Pieces captured by White
+        }
+
+        function renderCapturedPieces(pieces, capturedColor) {
+            const containerId = capturedColor === 'white' ? 'captured-pieces-white' : 'captured-pieces-black';
+            const container = document.getElementById(containerId);
+            container.innerHTML = '';
+            
+            pieces.forEach(pieceType => {
+                const pieceElement = document.createElement('div');
+                pieceElement.className = 'captured-piece';
+                
+                // Captured White pieces (Gold) have capital SVG keys. Captured Black pieces (Silver) have lower-case keys.
+                const svgKey = capturedColor === 'white' ? pieceType.toUpperCase() : pieceType;
+                const svg = PIECE_SVG[svgKey] || '';
+                
+                pieceElement.innerHTML = `<div class="captured-piece-svg">${svg}</div>`;
+                container.appendChild(pieceElement);
+            });
+        }
+        
+        // --- GAME INTERACTION AND LOGIC ---
+
+        function updateStatus() {
+            const statusDiv = document.getElementById('status-message');
+            const turn = game.turn() === 'w' ? 'Gold (Player 1)' : (mode === 'computer' ? 'Silver (Computer)' : 'Silver (Player 2)');
+
+            // Remove check highlighting from the king before updating status
+            const kingTile = document.querySelector('.in-check');
+            if (kingTile) {
+                kingTile.classList.remove('in-check');
+                kingTile.style.backgroundColor = ''; // Reset background color
+            }
+
+            if (game.game_over()) {
+                if (game.in_checkmate()) {
+                    statusDiv.innerHTML = `<span style="color: var(--highlight-check);" class="font-bold">CHECKMATE!</span> ${turn === 'Gold (Player 1)' ? 'Silver' : 'Gold'} wins!`;
+                } else {
+                    statusDiv.textContent = 'Game Over! Draw by stalemate, threefold repetition, or 50-move rule.';
+                }
+            } else {
+                let status = `<span class="text-amber-400 font-bold">${turn}'s turn.</span>`;
+                if (game.in_check()) {
+                    status = `<span style="color: var(--highlight-check);" class="font-bold">${turn} is in CHECK!</span>`;
+                    
+                    // Highlight the King in check
+                    const color = game.turn();
+                    const board = game.board();
+                    for (let r = 0; r < 8; r++) {
+                        for (let f = 0; f < 8; f++) {
+                            const piece = board[r][f];
+                            if (piece && piece.type === 'k' && piece.color === color) {
+                                const square = fenToSquare(r, f);
+                                const tile = document.getElementById(`tile-${square}`);
+                                if (tile) {
+                                    tile.classList.add('in-check');
+                                    tile.style.backgroundColor = 'var(--highlight-check)'; // Highlighting tile
+                                }
+                            }
+                        }
+                    }
+                }
+                statusDiv.innerHTML = status;
+            }
+        }
+
+        function clearSelection() {
+            if (selectedSquare) {
+                document.getElementById(`tile-${selectedSquare}`)?.classList.remove('selected');
+                selectedSquare = null;
+            }
+            validTargetSquares.forEach(square => {
+                document.getElementById(`tile-${square}`)?.classList.remove('highlight-move');
+            });
+            validTargetSquares = [];
+        }
+
+        function handleTileClick(square) {
+            if (game.game_over() || isMoving) return;
+
+            const piece = game.get(square);
+            const currentTurnColor = game.turn();
+            const isComputerTurn = mode === 'computer' && currentTurnColor === 'b';
+
+            if (isComputerTurn) return; // Block human interaction during AI turn
+
+            if (selectedSquare === null) {
+                // 1. Select a piece
+                if (piece && piece.color === currentTurnColor) {
+                    selectedSquare = square;
+                    document.getElementById(`tile-${square}`).classList.add('selected');
+                    
+                    const moves = game.moves({ square: square, verbose: true });
+                    validTargetSquares = moves.map(m => m.to);
+                    validTargetSquares.forEach(s => {
+                        document.getElementById(`tile-${s}`)?.classList.add('highlight-move');
+                    });
+                } else if (piece && piece.color !== currentTurnColor) {
+                    showMessage("That's the opponent's piece!");
+                }
+            } else {
+                // 2. Try to move or switch selection
+
+                if (square === selectedSquare) {
+                    // Deselect
+                    clearSelection();
+                } else if (piece && piece.color === currentTurnColor) {
+                    // Switch selection to another friendly piece
+                    clearSelection();
+                    // Using a brief timeout to avoid double-click issues during transition
+                    setTimeout(() => handleTileClick(square), 50); 
+                } else {
+                    // Attempt to move to 'square'
+                    const move = {
+                        from: selectedSquare,
+                        to: square,
+                        // Always promote to queen for simplicity if a pawn reaches the last rank
+                        promotion: (game.get(selectedSquare)?.type === 'p' && (square[1] === '8' || square[1] === '1')) ? 'q' : undefined 
+                    };
+
+                    if (validTargetSquares.includes(square)) {
+                        const result = game.move(move);
+                        
+                        if (result) {
+                            playMoveSound(); // Play sound on successful move
+                            clearSelection();
+                            renderBoard(); // Re-render the board for the move
+                            updateStatus();
+                            
+                            // Check for AI move if in computer mode
+                            if (mode === 'computer' && game.turn() === 'b' && !game.game_over()) {
+                                isMoving = true;
+                                
+                                // Use the fixed 5-second delay
+                                const delay = MIN_AI_DELAY_MS; 
+                                setTimeout(makeComputerMove, delay);
+                            }
+                        }
+                    } else {
+                        showMessage('Invalid move. Select one of the highlighted squares.');
+                    }
+                }
+            }
+        }
+
+        // --- COMPUTER AI (Minimax with simple evaluation) ---
+
+        function evaluateBoard(board) {
+            let score = 0;
+            // Iterate over the board and sum up piece values
+            for (let r = 0; r < 8; r++) {
+                for (let f = 0; f < 8; f++) {
+                    const piece = board[r][f];
+                    if (piece) {
+                        const value = PIECE_VALUES[piece.type];
+                        // White (w) is the maximizing player, Black (b) is the minimizing player
+                        // Score is positive for White pieces, negative for Black pieces
+                        score += (piece.color === 'w' ? 1 : -1) * value;
+                    }
+                }
+            }
+            return score;
+        }
+        
+        // Minimax implementation for a simple AI (Depth 2 is competitive but fast)
+        function minimax(gameInstance, depth, isMaximizingPlayer, alpha, beta) {
+            if (depth === 0 || gameInstance.game_over()) {
+                return evaluateBoard(gameInstance.board());
+            }
+
+            const possibleMoves = gameInstance.moves();
+            
+            if (isMaximizingPlayer) { // White (trying to maximize score)
+                let maxEval = -Infinity;
+                for (const move of possibleMoves) {
+                    gameInstance.move(move);
+                    const evaluation = minimax(gameInstance, depth - 1, false, alpha, beta);
+                    gameInstance.undo();
+                    maxEval = Math.max(maxEval, evaluation);
+                    alpha = Math.max(alpha, maxEval);
+                    if (beta <= alpha) break; // Beta cut-off
+                }
+                return maxEval;
+            } else { // Black (trying to minimize score)
+                let minEval = Infinity;
+                for (const move of possibleMoves) {
+                    gameInstance.move(move);
+                    const evaluation = minimax(gameInstance, depth - 1, true, alpha, beta);
+                    gameInstance.undo();
+                    minEval = Math.min(minEval, evaluation);
+                    beta = Math.min(beta, minEval);
+                    if (beta <= alpha) break; // Alpha cut-off
+                }
+                return minEval;
+            }
+        }
+
+        function makeComputerMove() {
+            // Computer is always 'b' (minimizing player)
+            let bestMove = null;
+            let bestScore = Infinity; 
+            const depth = 2; // AI search depth
+            
+            const possibleMoves = game.moves();
+
+            // Shuffle moves to add some unpredictability to equally good moves
+            possibleMoves.sort(() => 0.5 - Math.random());
+
+            for (const move of possibleMoves) {
+                game.move(move);
+                // Calculate the score assuming the opponent (White, maximizing player) plays optimally
+                const score = minimax(game, depth - 1, true, -Infinity, Infinity); 
+                game.undo();
+
+                if (score < bestScore) {
+                    bestScore = score;
+                    bestMove = move;
+                }
+            }
+
+            if (bestMove) {
+                // Perform the actual move
+                game.move(bestMove);
+                renderBoard();
+
+                // --- AI MOVE HIGHLIGHTING ---
+                const moveData = typeof bestMove === 'string' ? game.history({ verbose: true }).pop() : bestMove;
+                
+                if (moveData) {
+                    const fromTile = document.getElementById(`tile-${moveData.from}`);
+                    const toTile = document.getElementById(`tile-${moveData.to}`);
+
+                    if (fromTile) fromTile.classList.add('highlight-ai-move');
+                    if (toTile) toTile.classList.add('highlight-ai-move');
+                    playMoveSound(); // Play sound on AI move
+                    
+                    // Remove highlight after 1.5 seconds
+                    setTimeout(() => {
+                        if (fromTile) fromTile.classList.remove('highlight-ai-move');
+                        if (toTile) toTile.classList.remove('highlight-ai-move');
+                    }, 1500); 
+                }
+                
+            } else {
+                // Fallback to a random move if Minimax fails to find one
+                const randomMoves = game.moves();
+                if (randomMoves.length > 0) {
+                    const randomMove = randomMoves[Math.floor(Math.random() * randomMoves.length)];
+                    game.move(randomMove);
+                    renderBoard();
+                    playMoveSound();
+                }
+            }
+            
+            isMoving = false;
+            updateStatus();
+        }
+
+    </script>
+
+</body>
+</html>
